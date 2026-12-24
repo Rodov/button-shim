@@ -1,6 +1,6 @@
 Source: buttonshim
 Maintainer: Phil Howard <phil@pimoroni.com>
-Homepage: https://github.com/pimoroni/button-shim
+Homepage: https://github.com/Rodov/button-shim
 Section: python
 Priority: extra
 Build-Depends: debhelper (>= 9.0.0), dh-python, python-all (>= 2.7), python-setuptools, python3-all (>= 3.4), python3-setuptools

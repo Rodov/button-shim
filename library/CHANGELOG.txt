@@ -1,3 +1,13 @@
+0.1.0
+-----
+
+* New: Default I2C address is 0x27, for boards with a PCA9554/TCA9554
+* New: setup() accepts the I2C address and bus number
+* New: install.sh, installs this version instead of the original one
+* Fix: Buttons no longer stop working after 10 I2C errors in total
+* Fix: Colour no longer breaks when set from several handlers at once
+* Fix: Library works with smbus2, which is now installed as a dependency
+
 0.0.2
 -----
 

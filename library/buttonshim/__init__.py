@@ -1,7 +1,7 @@
-import smbus
-import time
-from threading import Thread
 import atexit
+import logging
+import time
+from threading import Lock, Thread
 from colorsys import hsv_to_rgb
 
 try:
@@ -9,9 +9,18 @@ try:
 except ImportError:
     import Queue as queue
 
-ADDR = 0x3f
+try:
+    import smbus
+except ImportError:
+    import smbus2 as smbus
 
-__version__ = '0.0.2'
+ADDR = 0x27
+"""I2C address of the board: 0x27 for a PCA9554/TCA9554, 0x3f for a PCA9554A/TCA9554A (original Pimoroni board)"""
+
+BUS = 1
+"""Number of the I2C bus, 1 means /dev/i2c-1"""
+
+__version__ = '0.1.0'
 
 _bus = None
 
@@ -48,6 +57,10 @@ To accomplish this.
 """
 
 ERROR_LIMIT = 10
+"""Consecutive I2C errors after which the board is considered disconnected"""
+
+RETRY_DELAY = 1.0
+"""Seconds between attempts to reach a disconnected board"""
 
 FPS = 60
 
@@ -71,10 +84,8 @@ LED_GAMMA = [
 
 # The LED is an APA102 driven via the i2c IO expander.
 # We must set and clear the Clock and Data pins
-# Each byte in _reg_queue represents a snapshot of the pin state
+# Each byte of a frame in _led_queue represents a snapshot of the pin state
 
-_reg_queue = []
-_update_queue = []
 _brightness = 0.5
 
 _led_queue = queue.Queue()
@@ -84,6 +95,10 @@ _t_poll = None
 _running = False
 
 _states = 0b00011111
+
+_setup_lock = Lock()
+
+_log = logging.getLogger(__name__)
 
 
 class Handler():
@@ -105,34 +120,64 @@ class Handler():
 _handlers = [Handler() for x in range(NUM_BUTTONS)]
 
 
+def _init_chip(bus):
+    bus.write_byte_data(ADDR, REG_CONFIG, 0b00011111)
+    bus.write_byte_data(ADDR, REG_POLARITY, 0b00000000)
+    bus.write_byte_data(ADDR, REG_OUTPUT, 0b00000000)
+
+
+def _write_frame(bus, frame):
+    for chunk in _chunk(frame, 32):
+        bus.write_i2c_block_data(ADDR, REG_OUTPUT, chunk)
+
+
 def _run():
-    global _running, _states
-    _running = True
+    global _states
     _last_states = 0b00011111
     _errors = 0
+    _frame = None
+    _frame_pending = False
 
     while _running:
-        led_data = None
+        if not _frame_pending:
+            try:
+                _frame = _led_queue.get(False)
+                _frame_pending = True
+            except queue.Empty:
+                pass
 
         try:
-            led_data = _led_queue.get(False)
-            _led_queue.task_done()
+            if _errors:
+                # The board may have lost power, which resets its registers
+                _init_chip(_bus)
 
-        except queue.Empty:
-            pass
-
-        try:
-            if led_data:
-                for chunk in _chunk(led_data, 32):
-                    _bus.write_i2c_block_data(ADDR, REG_OUTPUT, chunk)
+            if _frame_pending:
+                _write_frame(_bus, _frame)
+                _frame_pending = False
 
             _states = _bus.read_byte_data(ADDR, REG_INPUT)
 
         except IOError:
             _errors += 1
-            if _errors > ERROR_LIMIT:
-                _running = False
-                raise IOError("More than {} IO errors have occurred!".format(ERROR_LIMIT))
+
+            # Skip to the most recent colour and send it again after recovery
+            while True:
+                try:
+                    _frame = _led_queue.get(False)
+                except queue.Empty:
+                    break
+            _frame_pending = _frame is not None
+
+            if _errors == ERROR_LIMIT:
+                _log.warning("Button SHIM does not respond at address 0x%02x, waiting for it to come back", ADDR)
+
+            time.sleep(1.0 / FPS if _errors < ERROR_LIMIT else RETRY_DELAY)
+            continue
+
+        if _errors >= ERROR_LIMIT:
+            _log.warning("Button SHIM is responding again")
+
+        _errors = 0
 
         for x in range(NUM_BUTTONS):
             last = (_last_states >> x) & 1
@@ -172,75 +217,84 @@ def _run():
 def _quit():
     global _running
 
-    if _running:
-        _led_queue.join()
-        set_pixel(0, 0, 0)
-        _led_queue.join()
-
     _running = False
-    _t_poll.join()
+    _t_poll.join(RETRY_DELAY * 2)
+
+    try:
+        _write_frame(_bus, _build_frame(0, 0, 0))
+    except IOError:
+        pass
 
 
-def setup():
-    global _t_poll, _bus
+def setup(address=None, bus=None):
+    """Connect to the Button SHIM.
 
-    if _bus is not None:
-        return
+    This is done automatically with the default address and bus, so you only
+    need to call it if yours are different. Call it before anything else::
 
-    _bus = smbus.SMBus(1)
+        buttonshim.setup(address=0x3f)
 
-    _bus.write_byte_data(ADDR, REG_CONFIG, 0b00011111)
-    _bus.write_byte_data(ADDR, REG_POLARITY, 0b00000000)
-    _bus.write_byte_data(ADDR, REG_OUTPUT, 0b00000000)
+    :param address: Optional: I2C address of the board (default 0x27)
+    :param bus: Optional: number of the I2C bus (default 1)
 
-    _t_poll = Thread(target=_run)
-    _t_poll.daemon = True
-    _t_poll.start()
+    """
+    global _t_poll, _bus, _running, ADDR, BUS
 
-    set_pixel(0, 0, 0)
+    with _setup_lock:
+        if _bus is not None:
+            if address not in (None, ADDR) or bus not in (None, BUS):
+                raise RuntimeError("Button SHIM is already set up, call setup() before anything else")
+            return
 
-    atexit.register(_quit)
+        if address is not None:
+            ADDR = address
 
+        if bus is not None:
+            BUS = bus
 
-def _set_bit(pin, value):
-    global _reg_queue
+        try:
+            new_bus = smbus.SMBus(BUS)
+        except IOError as e:
+            raise IOError(e.errno, "Cannot open I2C bus {}, check that I2C is enabled ({})".format(BUS, e.strerror))
 
-    if value:
-        _reg_queue[-1] |= (1 << pin)
-    else:
-        _reg_queue[-1] &= ~(1 << pin)
+        try:
+            _init_chip(new_bus)
+        except IOError as e:
+            new_bus.close()
+            raise IOError(e.errno, "Button SHIM not found at address 0x{:02x} on I2C bus {} ({})".format(ADDR, BUS, e.strerror))
 
+        _bus = new_bus
+        _led_queue.put(_build_frame(0, 0, 0))
 
-def _next():
-    global _reg_queue
+        _running = True
+        _t_poll = Thread(target=_run)
+        _t_poll.daemon = True
+        _t_poll.start()
 
-    if len(_reg_queue) == 0:
-        _reg_queue = [0b00000000]
-    else:
-        _reg_queue.append(_reg_queue[-1])
-
-
-def _enqueue():
-    global _reg_queue
-
-    _led_queue.put(_reg_queue)
-
-    _reg_queue = []
+        atexit.register(_quit)
 
 
 def _chunk(l, n):
-    for i in range(0, len(l)+1, n):
+    for i in range(0, len(l), n):
         yield l[i:i + n]
 
 
-def _write_byte(byte):
+def _append_byte(frame, byte):
     for x in range(8):
-        _next()
-        _set_bit(LED_CLOCK, 0)
-        _set_bit(LED_DATA, byte & 0b10000000)
-        _next()
-        _set_bit(LED_CLOCK, 1)
+        data = (1 << LED_DATA) if byte & 0b10000000 else 0
+        frame.append(data)
+        frame.append(data | (1 << LED_CLOCK))
         byte <<= 1
+
+
+def _build_frame(r, g, b):
+    frame = []
+
+    # 32 zero bits start the frame, 16 more at the end clock the colour through
+    for byte in (0, 0, 0, 0, 0b11101111, LED_GAMMA[b], LED_GAMMA[g], LED_GAMMA[r], 0, 0):
+        _append_byte(frame, byte)
+
+    return frame
 
 
 def on_hold(buttons, handler=None, hold_time=2):
@@ -397,15 +451,7 @@ def set_pixel(r, g, b):
 
     r, g, b = [int(x * _brightness) for x in (r, g, b)]
 
-    _write_byte(0)
-    _write_byte(0)
-    _write_byte(0b11101111)
-    _write_byte(LED_GAMMA[b & 0xff])
-    _write_byte(LED_GAMMA[g & 0xff])
-    _write_byte(LED_GAMMA[r & 0xff])
-    _write_byte(0)
-    _write_byte(0)
-    _enqueue()
+    _led_queue.put(_build_frame(r, g, b))
 
 
 if __name__ == "__main__":

@@ -2,69 +2,64 @@ https://shop.pimoroni.com/products/button-shim
 
 Five tactile push buttons and one super-bright RGB LED indicator, ideal for adding extra input and visual notifications to your Raspberry Pi alongside most other HATs and pHATs!
 
+## This fork
+
+Pimoroni no longer makes the Button SHIM. This version of the library is for remade boards
+(such as [this design](https://github.com/kainsamara/button-shim)) with a PCA9554/TCA9554 chip,
+which use the I2C address `0x27`. The original library only works with `0x3f`.
+
+With an original Pimoroni board (or a PCA9554A/TCA9554A chip), add this line to your program right after `import buttonshim`:
+
+```python
+buttonshim.setup(address=0x3f)
+```
+
+`setup` also accepts the number of the I2C bus, for example `buttonshim.setup(bus=3)`.
+
+To find out which address your board has, run `i2cdetect -y 1`.
+
 ## Installing
 
 ### Full install (recommended):
 
-We've created an easy installation script that will install all pre-requisites and get your Buttom SHIM.
-up and running with minimal efforts. To run it, fire up Terminal which you'll find in Menu -> Accessories -> Terminal
-on your Raspberry Pi desktop, as illustrated below:
-
-![Finding the terminal](http://get.pimoroni.com/resources/github-repo-terminal.png)
-
-In the new terminal window type the command exactly as it appears below (check for typos) and follow the on-screen instructions:
+Run this in the terminal on your Raspberry Pi, as your normal user:
 
 ```bash
-curl https://get.pimoroni.com/buttonshim | bash
+curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/install.sh | bash
 ```
 
-Alternatively, on Raspbian, you can download the `pimoroni-dashboard` and install your product by browsing to the relevant entry:
+The script enables I2C if it is off, installs the library for Python 3, copies the examples to
+`~/Pimoroni/buttonshim/examples` and checks that the board responds. Run it again to update.
+
+Then try an example. Each button lights the LED in its own colour:
 
 ```bash
-sudo apt-get install pimoroni
+python3 ~/Pimoroni/buttonshim/examples/rainbow.py
 ```
-(you will find the Dashboard under 'Accessories' too, in the Pi menu - or just run `pimoroni-dashboard` at the command line)
 
-If you choose to download examples you'll find them in `/home/pi/Pimoroni/buttonshim/`.
+Do not use `get.pimoroni.com/buttonshim`, `apt install python3-buttonshim` or `pip install buttonshim`:
+they install the original library with the address `0x3f`.
 
-### Manual install:
+### Install in a virtual environment:
 
-#### Library install for Python 3:
-
-on Raspbian:
+I2C has to be enabled already (`sudo raspi-config`, Interface Options). In the activated environment run:
 
 ```bash
-sudo apt-get install python3-buttonshim
+pip install "https://github.com/Rodov/button-shim/archive/refs/heads/master.zip#subdirectory=library"
 ```
 
-other environments: 
+### Uninstall:
 
 ```bash
-sudo pip3 install buttonshim
+sudo python3 -m pip uninstall buttonshim
 ```
 
-#### Library install for Python 2:
-
-on Raspbian:
-
-```bash
-sudo apt-get install python-buttonshim
-```
-
-other environments: 
-
-```bash
-sudo pip2 install buttonshim
-```
+On Raspberry Pi OS Bookworm and newer add `--break-system-packages` to the end of the command.
 
 ### Development:
 
-If you want to contribute, or like living on the edge of your seat by having the latest code, you should clone this repository, `cd` to the library directory, and run:
-
-```bash
-sudo python3 setup.py install
-```
-(or `sudo python setup.py install` whichever your primary Python environment may be)
+Clone this repository and run `./install.sh` in it to install your local copy.
+Run the tests with `python3 test.py` in the `library` directory, no board is needed.
 
 ## Documentation & Support
 

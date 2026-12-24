@@ -1,118 +1,247 @@
-import mock
+"""Tests with a simulated board. Run in this directory: python3 test.py"""
+
 import sys
+import threading
+import time
+import types
+import unittest
 
 REG_INPUT = 0x00
 REG_OUTPUT = 0x01
 REG_POLARITY = 0x02
 REG_CONFIG = 0x03
 
-regs = [0 for x in range(4)]
+LED_CLOCK = 1 << 6
+LED_DATA = 1 << 7
+
+
+class Board:
+    """PCA9554 with five buttons and an APA102"""
+
+    def __init__(self, address):
+        self.address = address
+        self.connected = True
+        self.fail_reads = 0
+        self.buttons = 0b00011111
+        self.power_on()
+
+    def power_on(self):
+        self.regs = [0xff, 0xff, 0x00, 0xff]
+        self.bits = []
+        self.frame = None
+        self.colours = []
+
+    def press(self, button):
+        self.buttons &= ~(1 << button)
+
+    def release(self, button):
+        self.buttons |= 1 << button
+
+    def write(self, reg, value):
+        old = self.regs[reg]
+        self.regs[reg] = value
+        led_is_output = self.regs[REG_CONFIG] & (LED_CLOCK | LED_DATA) == 0
+        if reg == REG_OUTPUT and led_is_output and value & LED_CLOCK and not old & LED_CLOCK:
+            self.clock_bit(1 if value & LED_DATA else 0)
+
+    def clock_bit(self, bit):
+        self.bits.append(bit)
+        if self.frame is None:
+            if self.bits[-32:] == [0] * 32:
+                self.frame = []
+        elif self.frame or bit:
+            self.frame.append(bit)
+            if len(self.frame) == 32:
+                header, b, g, r = [int("".join(map(str, self.frame[i:i + 8])), 2) for i in range(0, 32, 8)]
+                assert header >> 5 == 0b111, "broken LED frame"
+                self.colours.append((r, g, b))
+                self.frame = None
+                self.bits = []
+
+
+board = Board(0x27)
+
 
 class SMBus:
-    def __init__(self, bus_id):
-        global regs
+    def __init__(self, bus):
+        if bus not in (1, 3):
+            raise IOError(2, "No such file or directory")
+        self.bus = bus
 
-        regs[REG_INPUT] = 0 # 0x00: REG_INPUT
-        regs[REG_OUTPUT] = 0 # 0x01: REG_OUTPUT
-        regs[REG_POLARITY] = 0 # 0x02: REG_POLARITY
-        regs[REG_CONFIG] = 0 # 0x03: REG_CONFIG
+    def close(self):
+        pass
 
-        self._watch_regs = {
-            REG_INPUT: 'REG_INPUT',
-            REG_OUTPUT: 'REG_OUTPUT',
-            REG_POLARITY: 'REG_POLARITY',
-            REG_CONFIG: 'REG_CONFIG'
-        }
+    def _check(self, address):
+        if not board.connected or address != board.address:
+            raise IOError(121, "Remote I/O error")
 
-        self._watch_len = {
-            REG_INPUT: 1,
-            REG_OUTPUT: 1,
-            REG_POLARITY: 1,
-            REG_CONFIG: 1
-        }
+    def write_byte_data(self, address, reg, value):
+        self._check(address)
+        board.write(reg, value)
 
-    def _debug(self, addr, reg, data):
-        global regs
+    def write_i2c_block_data(self, address, reg, values):
+        assert 1 <= len(values) <= 32
+        self._check(address)
+        for value in values:
+            board.write(reg, value)
 
-        if reg in self._watch_regs.keys():
-            name = self._watch_regs[reg]
-            length = self._watch_len[reg]
-            result = regs[reg:reg+length]
-            print("Writing {data} to {name}: {result}".format(
-                data=data, addr=addr, reg=reg, name=name, result=result))
-
-    def write_i2c_block_data(self, addr, reg, data):
-        global regs
-
-        self._debug(addr, reg, data)
-
-        for index, value in enumerate(data):
-            regs[reg] = value
-
-    def write_word_data(self, addr, reg, data):
-        global regs
-
-        regs[reg] = (data >> 8) & 0xff
-        regs[reg + 1] = data & 0xff
-        self._debug(addr, reg, data)
-
-    def write_byte_data(self, addr, reg, data):
-        global regs
-
-        regs[reg] = data & 0xff
-
-        self._debug(addr, reg, data)
-
-    def read_byte_data(self, addr, reg):
-        global regs
-
-        return regs[reg]
-
-    def read_word_data(self, addr, reg):
-        global regs
-
-        return (regs[reg] << 8) | regs[reg + 1]
+    def read_byte_data(self, address, reg):
+        self._check(address)
+        if board.fail_reads:
+            board.fail_reads -= 1
+            raise IOError(121, "Remote I/O error")
+        return (board.buttons | 0b11100000) if reg == REG_INPUT else board.regs[reg]
 
 
-def i2c_assert(action, expect, message):
-    action()
-    assert expect(), message
-
-def assert_raises(action, expect, message):
-    try:
-        action()
-    except expect:
-        return
-
-    print(message)
-    sys.exit(1)
-
-
-smbus = mock.Mock()
-smbus.SMBus = SMBus
-
-sys.modules['smbus'] = smbus
+sys.modules["smbus"] = types.ModuleType("smbus")
+sys.modules["smbus"].SMBus = SMBus
 sys.path.insert(0, ".")
 
-import buttonshim
+import buttonshim  # noqa: E402
 
-@buttonshim.on_press(buttonshim.BUTTON_A)
-def press(button, state):
-    pass
 
-assert regs[REG_CONFIG] == 31, "REG_CONFIG should be set to 31"
-assert regs[REG_POLARITY] == 0, "REG_POLARITY should be set to 0"
-assert regs[REG_OUTPUT] == 0, "REG_OUTPUT should be set to 0"
+def wait_for(condition, timeout=3):
+    end = time.time() + timeout
+    while time.time() < end:
+        if condition():
+            return True
+        time.sleep(0.005)
+    return False
 
-assert_raises(lambda: buttonshim.set_pixel("", "", ""),
-              ValueError, "set_pixel does not raise ValueError if r/g/b not int")
 
-assert_raises(lambda: buttonshim.set_pixel(-1, -1, -1),
-              ValueError, "set_pixel does not raise ValueError if r/g/b < -1")
+class ButtonShimTest(unittest.TestCase):
+    def setUp(self):
+        global board
+        board = Board(0x27)
+        buttonshim._bus = None
+        buttonshim._led_queue = buttonshim.queue.Queue()
+        buttonshim._handlers[:] = [buttonshim.Handler() for x in range(buttonshim.NUM_BUTTONS)]
+        buttonshim.ADDR = 0x27
+        buttonshim.BUS = 1
+        buttonshim.RETRY_DELAY = 0.05
+        buttonshim.set_brightness(1.0)
 
-assert_raises(lambda: buttonshim.set_pixel(256, 256, 256),
-              ValueError, "set_pixel does not raise ValueError if r/g/b > 255")
+    def tearDown(self):
+        if buttonshim._bus is not None:
+            buttonshim._quit()
+            buttonshim.atexit.unregister(buttonshim._quit)
 
-i2c_assert(lambda: buttonshim.set_pixel(0, 0, 0),
-           lambda: regs[REG_OUTPUT] == 00,
-           "REG_OUTPUT should equal 0")
+    def last_colour_is(self, *colour):
+        gamma = tuple(buttonshim.LED_GAMMA[x] for x in colour)
+        return wait_for(lambda: board.colours and board.colours[-1] == gamma)
+
+    def test_chip_setup(self):
+        self.assertEqual(board.regs[REG_CONFIG], 0b00011111)
+        self.assertEqual(board.regs[REG_POLARITY], 0)
+
+    def test_first_colour(self):
+        self.assertTrue(self.last_colour_is(0, 0, 0))
+        buttonshim.set_pixel(255, 128, 64)
+        self.assertTrue(self.last_colour_is(255, 128, 64))
+
+    def test_off_at_exit(self):
+        buttonshim.set_pixel(255, 255, 255)
+        self.assertTrue(self.last_colour_is(255, 255, 255))
+        buttonshim._quit()
+        self.assertEqual(board.colours[-1], (0, 0, 0))
+
+    def test_buttons(self):
+        events = []
+        buttonshim.on_press(None, lambda button, pressed: events.append((button, pressed)))
+        buttonshim.on_release(None, lambda button, pressed: events.append((button, pressed)))
+        for button in range(5):
+            del events[:]
+            board.press(button)
+            self.assertTrue(wait_for(lambda: events == [(button, True)]))
+            board.release(button)
+            self.assertTrue(wait_for(lambda: events == [(button, True), (button, False)]))
+
+    def test_hold_and_repeat(self):
+        held, pressed = [], []
+        buttonshim.on_hold(buttonshim.BUTTON_A, held.append, hold_time=0.1)
+        buttonshim.on_press(buttonshim.BUTTON_B, lambda b, p: pressed.append(b), repeat=True, repeat_time=0.05)
+        board.press(0)
+        board.press(1)
+        self.assertTrue(wait_for(lambda: held == [0] and len(pressed) >= 3))
+
+    def test_occasional_errors(self):
+        presses = []
+        buttonshim.on_press(buttonshim.BUTTON_A, lambda b, p: presses.append(b))
+        for x in range(25):
+            board.fail_reads = 1
+            self.assertTrue(wait_for(lambda: board.fail_reads == 0))
+        board.press(0)
+        self.assertTrue(wait_for(lambda: presses == [0]))
+
+    def test_reconnect_after_power_loss(self):
+        presses = []
+        buttonshim.on_press(buttonshim.BUTTON_A, lambda b, p: presses.append(b))
+        buttonshim.set_pixel(0, 255, 0)
+        self.assertTrue(self.last_colour_is(0, 255, 0))
+        board.connected = False
+        time.sleep(0.5)
+        board.power_on()
+        board.connected = True
+        self.assertTrue(self.last_colour_is(0, 255, 0))
+        board.press(0)
+        self.assertTrue(wait_for(lambda: presses == [0]))
+
+    def test_colour_set_while_disconnected(self):
+        board.connected = False
+        time.sleep(0.1)
+        for x in range(50):
+            buttonshim.set_pixel(x, 0, 0)
+        buttonshim.set_pixel(0, 0, 200)
+        time.sleep(0.2)
+        board.power_on()
+        board.connected = True
+        self.assertTrue(self.last_colour_is(0, 0, 200))
+
+    def test_colours_from_many_threads(self):
+        self.assertTrue(self.last_colour_is(0, 0, 0))
+        del board.colours[:]
+        colours = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)]
+        threads = [threading.Thread(target=lambda c=c: [buttonshim.set_pixel(*c) for x in range(10)]) for c in colours]
+        for thread in threads:
+            thread.start()
+        self.assertTrue(wait_for(lambda: len(board.colours) == 40))
+        for colour in colours:
+            self.assertEqual(board.colours.count(colour), 10)
+
+    def test_invalid_colours(self):
+        for value in ("", -1, 256):
+            self.assertRaises(ValueError, buttonshim.set_pixel, value, value, value)
+
+
+class SetupTest(unittest.TestCase):
+    def setUp(self):
+        global board
+        board = Board(0x3f)
+        buttonshim._bus = None
+        buttonshim.ADDR = 0x27
+        buttonshim.BUS = 1
+
+    def tearDown(self):
+        if buttonshim._bus is not None:
+            buttonshim._quit()
+            buttonshim.atexit.unregister(buttonshim._quit)
+
+    def test_other_address_and_bus(self):
+        buttonshim.setup(address=0x3f, bus=3)
+        self.assertEqual(buttonshim._bus.bus, 3)
+        self.assertEqual(board.regs[REG_CONFIG], 0b00011111)
+        buttonshim.setup()
+        self.assertRaises(RuntimeError, buttonshim.setup, 0x27)
+
+    def test_board_not_found(self):
+        for attempt in range(2):
+            with self.assertRaisesRegex(IOError, "0x27"):
+                buttonshim.set_pixel(0, 0, 0)
+
+    def test_no_bus(self):
+        with self.assertRaisesRegex(IOError, "I2C is enabled"):
+            buttonshim.setup(bus=9)
+
+
+if __name__ == "__main__":
+    unittest.main()
