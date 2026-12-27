@@ -61,6 +61,30 @@ On Raspberry Pi OS Bookworm and newer add `--break-system-packages` to the end o
 Clone this repository and run `./install.sh` in it to install your local copy.
 Run the tests with `python3 test.py` in the `library` directory, no board is needed.
 
+## Pwnagotchi 1.5
+
+[pwnagotchi/button_shim.py](pwnagotchi/button_shim.py) is a plugin for [Pwnagotchi](https://github.com/evilsocket/pwnagotchi) 1.5:
+
+| Button | Action | LED |
+| --- | --- | --- |
+| A, hold for 2 seconds | Power off | red until it is almost done |
+| B, hold for 2 seconds | Reboot | yellow |
+| C | AI on / off, restarts the service in the AUTO mode | green = on, red = off |
+| D | Phone (`bt-tether`) on / off | blue = please wait, green = on, red = off |
+| E | Geotags (`gps`) on / off | green = on, red = off |
+
+A purple LED means that the action is not possible, the reason is on the screen and in the log.
+
+Run this on the Pwnagotchi, it needs internet access:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/pwnagotchi/install.sh | sudo bash
+```
+
+The phone has to be set up in `/etc/pwnagotchi/config.toml` (`main.plugins.bt-tether.devices...`) and the GPS receiver
+has to be connected (`main.plugins.gps.device`). If your coordinates come from the phone through PAW, add
+`main.plugins.button_shim.gps_plugin = "paw-gps"`.
+
 ## Documentation & Support
 
 * Guides and tutorials - https://learn.pimoroni.com/button-shim

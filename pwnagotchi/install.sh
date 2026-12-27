@@ -1,0 +1,97 @@
+#!/bin/bash
+
+# Installs the Button SHIM plugin on a Pwnagotchi with firmware 1.5.
+#
+#   curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/pwnagotchi/install.sh | sudo bash
+
+set -euo pipefail
+
+plugin_url="https://raw.githubusercontent.com/Rodov/button-shim/master/pwnagotchi/button_shim.py"
+library_url="https://github.com/Rodov/button-shim/archive/refs/heads/master.zip#subdirectory=library"
+config="/etc/pwnagotchi/config.toml"
+
+inform() { echo "==> $1"; }
+fail() { echo "ERROR: $1" >&2; exit 1; }
+
+# Everything is in a function, so that bash reads the whole script
+# from the pipe before it starts to run it
+main() {
+    local version plugin_dir downloaded
+
+    [ "$(id -u)" -eq 0 ] || fail "run this script with sudo"
+    version="$(cd / && python3 -c 'from pwnagotchi._version import __version__; print(__version__)' 2> /dev/null)" ||
+        fail "Pwnagotchi not found"
+    [[ "$version" == 1.5* ]] || fail "this plugin is for Pwnagotchi 1.5, you have $version"
+
+    if (cd / && python3 -c 'import buttonshim; buttonshim.BUS' 2> /dev/null); then
+        inform "The Button SHIM library is already installed"
+    else
+        inform "Installing the Button SHIM library"
+        (cd / && python3 -m pip install --upgrade "$library_url" < /dev/null)
+        (cd / && python3 -c 'import buttonshim; buttonshim.BUS') || fail "Python cannot import the library"
+    fi
+
+    inform "Downloading the plugin"
+    downloaded="$(mktemp)"
+    curl -fsSL "$plugin_url" -o "$downloaded"
+
+    inform "Updating $config"
+    if [ -e "$config" ] && [ ! -e "$config.bak-button-shim" ]; then
+        cp "$config" "$config.bak-button-shim"
+    fi
+    plugin_dir="$(cd / && python3 - "$config" << 'PYTHON'
+import os
+import sys
+
+import toml
+from pwnagotchi.utils import DottedTomlEncoder
+
+path = sys.argv[1]
+text = open(path).read() if os.path.exists(path) else ""
+config = toml.loads(text)
+main = config.setdefault("main", {})
+added = ""
+
+if not main.get("custom_plugins"):
+    main["custom_plugins"] = "/usr/local/share/pwnagotchi/installed-plugins/"
+    added += 'main.custom_plugins = "%s"\n' % main["custom_plugins"]
+
+plugin = main.setdefault("plugins", {}).setdefault("button_shim", {})
+if not plugin.get("enabled"):
+    plugin["enabled"] = True
+    added += "main.plugins.button_shim.enabled = true\n"
+
+if added:
+    # Adding lines keeps the comments of the user. If these settings are already
+    # in the file with other values, it has to be written anew.
+    new_text = added + "\n" + text
+    try:
+        valid = toml.loads(new_text) == config
+    except Exception:
+        valid = False
+    if not valid:
+        new_text = toml.dumps(config, encoder=DottedTomlEncoder())
+    with open(path, "w") as f:
+        f.write(new_text)
+
+print(main["custom_plugins"])
+PYTHON
+)"
+
+    mkdir -p "$plugin_dir"
+    install -m 644 "$downloaded" "$plugin_dir/button_shim.py"
+
+    inform "Looking for the board"
+    if (cd / && python3 -c 'import buttonshim as b; b.smbus.SMBus(b.BUS).read_byte_data(b.ADDR, 0)' 2> /dev/null); then
+        echo "Button SHIM responds"
+    else
+        echo "WARNING: the board does not respond at address 0x27. Check I2C and the soldering." >&2
+    fi
+
+    inform "Restarting Pwnagotchi"
+    systemctl restart pwnagotchi
+
+    inform "Done. The settings from before the first install are in $config.bak-button-shim"
+}
+
+main "$@"
