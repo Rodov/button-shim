@@ -13,6 +13,7 @@ from pwnagotchi import utils
 from pwnagotchi.ui import view
 
 CONFIG_PATH = '/etc/pwnagotchi/config.toml'
+PHONE_TIMEOUT = 60
 
 RED = (255, 0, 0)
 YELLOW = (255, 200, 0)
@@ -28,9 +29,9 @@ class NotReady(Exception):
 
 class ButtonShim(plugins.Plugin):
     __author__ = 'Rodov'
-    __version__ = '1.1.0'
+    __version__ = '1.2.0'
     __license__ = 'MIT'
-    __description__ = 'Button SHIM: power off, reboot, AI, phone and GPS buttons'
+    __description__ = 'Button SHIM: power off, reboot, AUTO/MANU, phone and GPS buttons'
 
     def __init__(self):
         self.options = dict()
@@ -49,7 +50,7 @@ class ButtonShim(plugins.Plugin):
 
         buttonshim.on_hold(buttonshim.BUTTON_A, lambda button: self._run(self._power_off))
         buttonshim.on_hold(buttonshim.BUTTON_B, lambda button: self._run(self._reboot))
-        buttonshim.on_press(buttonshim.BUTTON_C, lambda button, pressed: self._run(self._toggle_ai))
+        buttonshim.on_press(buttonshim.BUTTON_C, lambda button, pressed: self._run(self._toggle_mode))
         buttonshim.on_press(buttonshim.BUTTON_D, lambda button, pressed: self._run(self._toggle_phone))
         buttonshim.on_press(buttonshim.BUTTON_E, lambda button, pressed: self._run(self._toggle_gps))
         logging.info("[button_shim] ready")
@@ -121,20 +122,49 @@ class ButtonShim(plugins.Plugin):
         buttonshim.set_pixel(*YELLOW)
         pwnagotchi.reboot()
 
-    def _toggle_ai(self):
-        if 'ai' not in pwnagotchi.config:
-            raise NotReady("This firmware has no AI")
+    def _toggle_mode(self):
+        auto = view.ROOT._agent.mode == 'manual'
+        mode = 'AUTO' if auto else 'MANU'
+        logging.info("[button_shim] mode: %s", mode)
 
-        ai = pwnagotchi.config['ai']
-        # The AI does not run in the manual mode
-        enable = not ai['enabled'] or view.ROOT._agent.mode == 'manual'
-        logging.info("[button_shim] AI: %s", enable)
+        # The AI only works in the AUTO mode, version 1.1.0 of this plugin could turn it off
+        ai = pwnagotchi.config.get('ai')
+        if auto and ai and not ai['enabled']:
+            ai['enabled'] = True
+            self._save_config()
 
-        ai['enabled'] = enable
-        self._save_config()
-        self._show(GREEN if enable else RED, "AI is %s, restarting ..." % ("on" if enable else "off"))
-        # The AI can only be started and stopped together with the service
-        pwnagotchi.restart('AUTO')
+        self._show(GREEN if auto else RED, "Restarting in %s mode ..." % mode)
+        pwnagotchi.restart(mode)
+
+    def _phones(self):
+        options = pwnagotchi.config['main']['plugins'].get('bt-tether', {})
+        phones = [d for d in options.get('devices', {}).values() if d.get('enabled') and d.get('mac')]
+        if options.get('mac'):
+            phones.append(options)
+        return phones
+
+    def _phone_connected(self):
+        # The status of bt-tether stays "connected" after the connection is lost,
+        # so look for the network interface with the address of the Pwnagotchi
+        addresses = subprocess.check_output(['ip', '-4', '-o', 'addr']).decode()
+        return any('bnep' in line and ' %s/' % phone.get('ip') in line
+                   for line in addresses.splitlines() for phone in self._phones())
+
+    def _wait_for_phone(self, bt_tether):
+        # bt-tether waits for a minute before the first attempt and after each
+        # failed one, this makes it try again at once
+        end = time.time() + PHONE_TIMEOUT
+        while time.time() < end:
+            for device in list(bt_tether.devices.values()):
+                device.tries = 0
+                device.status._updated = None
+            time.sleep(5)
+            if self._phone_connected():
+                # A phone without Bluetooth tethering accepts the connection and drops it
+                time.sleep(2)
+                if self._phone_connected():
+                    return True
+        return False
 
     def _toggle_phone(self):
         name = 'bt-tether'
@@ -142,15 +172,17 @@ class ButtonShim(plugins.Plugin):
         logging.info("[button_shim] phone: %s", enable)
 
         if enable:
-            options = pwnagotchi.config['main']['plugins'].get(name, {})
-            devices = options.get('devices', {}).values()
-            if not options.get('mac') and not any(d.get('enabled') and d.get('mac') for d in devices):
+            if not self._phones():
                 raise NotReady("Set up the phone in config.toml first")
 
             buttonshim.set_pixel(*BLUE)
             subprocess.call(['systemctl', 'start', 'bluetooth'])
             time.sleep(2)
             self._enable_plugin(name)
+            bt_tether = plugins.loaded[name]
+            if not self._wait_for_phone(bt_tether):
+                logging.warning("[button_shim] bt-tether status: %s", getattr(bt_tether, 'status', None))
+                raise NotReady("No phone yet, turn on Bluetooth tethering on it")
         else:
             buttonshim.set_pixel(*BLUE)
             events = [plugins.locks.get('%s::%s' % (name, event)) for event in ('on_loaded', 'on_ui_update')]
@@ -160,9 +192,12 @@ class ButtonShim(plugins.Plugin):
             for running in events:
                 if running and running.acquire(timeout=60):
                     running.release()
+            for phone in self._phones():
+                path = '/org/bluez/hci0/dev_' + phone['mac'].upper().replace(':', '_')
+                subprocess.call(['busctl', 'call', 'org.bluez', path, 'org.bluez.Device1', 'Disconnect'])
             subprocess.call(['systemctl', 'stop', 'bluetooth'])
 
-        self._show(GREEN if enable else RED, "Phone is %s" % ("on" if enable else "off"))
+        self._show(GREEN if enable else RED, "Phone is %s" % ("connected" if enable else "off"))
 
     def _toggle_gps(self):
         name = self.options.get('gps_plugin', 'gps')
