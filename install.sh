@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Installs the Button SHIM library (I2C address 0x27) on a Raspberry Pi.
+# Installs the Button SHIM library on a Raspberry Pi.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/install.sh | bash
 #
@@ -9,8 +9,6 @@
 set -euo pipefail
 
 archive="https://github.com/Rodov/button-shim/archive/refs/heads/master.tar.gz"
-address="0x27"
-original_address="0x3f"
 i2c_bus=1
 
 inform() { echo "==> $1"; }
@@ -106,16 +104,15 @@ Remove it with: python3 -m pip uninstall buttonshim"
     done
 
     inform "Looking for the board"
-    responds() { as_root i2cget -y "$i2c_bus" "$1" 0x00 > /dev/null 2>&1 < /dev/null; }
+    local address
     if [ ! -e "/dev/i2c-$i2c_bus" ]; then
-        warning "I2C is not available yet. Reboot and run: sudo i2cget -y $i2c_bus $address 0x00"
-    elif responds "$address"; then
+        warning "I2C is not available yet. Reboot, then try the example below."
+    elif address="$(cd / && as_root python3 -c '
+import buttonshim
+print("0x%02x" % buttonshim._find_board(buttonshim.smbus.SMBus(buttonshim.BUS)))' 2> /dev/null < /dev/null)"; then
         echo "Button SHIM responds at address $address"
-    elif responds "$original_address"; then
-        warning "a board responds at $original_address, this is the address of the original Button SHIM.
-Add this line to your programs after \"import buttonshim\": buttonshim.setup(address=$original_address)"
     else
-        warning "no board found at address $address. Turn the Raspberry Pi off and check the soldering."
+        warning "no board found at address 0x27 or 0x3f. Turn the Raspberry Pi off and check the soldering."
     fi
 
     echo

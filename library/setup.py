@@ -34,7 +34,7 @@ classifiers = ['Development Status :: 5 - Production/Stable',
 
 setup(
     name            = 'buttonshim',
-    version         = '0.1.0',
+    version         = '0.2.0',
     author          = 'Philip Howard',
     author_email    = 'phil@pimoroni.com',
     description     = 'Button SHIM Driver',

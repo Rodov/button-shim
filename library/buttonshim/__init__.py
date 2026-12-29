@@ -1,4 +1,5 @@
 import atexit
+import errno
 import logging
 import time
 from threading import Lock, Thread
@@ -14,13 +15,16 @@ try:
 except ImportError:
     import smbus2 as smbus
 
-ADDR = 0x27
-"""I2C address of the board: 0x27 for a PCA9554/TCA9554, 0x3f for a PCA9554A/TCA9554A (original Pimoroni board)"""
+ADDRESSES = (0x27, 0x3f)
+"""I2C addresses to look for the board at: 0x27 for a PCA9554/TCA9554, 0x3f for a PCA9554A/TCA9554A (original Pimoroni board)"""
+
+ADDR = None
+"""I2C address of the board, None until it is found"""
 
 BUS = 1
 """Number of the I2C bus, 1 means /dev/i2c-1"""
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
 _bus = None
 
@@ -118,6 +122,28 @@ class Handler():
 
 
 _handlers = [Handler() for x in range(NUM_BUTTONS)]
+
+
+def _find_board(bus):
+    """Return the address of the board, or raise IOError if there is none"""
+    error = None
+
+    for address in ADDRESSES:
+        try:
+            config = bus.read_byte_data(address, REG_CONFIG)
+        except IOError as e:
+            error = error or e
+            continue
+
+        # The button pins are always inputs, both after power on and after setup.
+        # Other devices, like LCD adapters, can have the same address: leave them alone.
+        if config & 0b00011111 == 0b00011111:
+            return address
+
+    places = " or ".join("0x{:02x}".format(address) for address in ADDRESSES)
+    if error is None:
+        raise IOError(errno.ENODEV, "Button SHIM not found, other devices use the address {} on I2C bus {}".format(places, BUS))
+    raise IOError(error.errno, "Button SHIM not found at address {} on I2C bus {} ({})".format(places, BUS, error.strerror))
 
 
 def _init_chip(bus):
@@ -229,12 +255,13 @@ def _quit():
 def setup(address=None, bus=None):
     """Connect to the Button SHIM.
 
-    This is done automatically with the default address and bus, so you only
-    need to call it if yours are different. Call it before anything else::
+    This is done automatically, and the address of the board, 0x27 or 0x3f,
+    is found automatically too. You only need to call it if your board has
+    another address or is on another bus. Call it before anything else::
 
-        buttonshim.setup(address=0x3f)
+        buttonshim.setup(bus=3)
 
-    :param address: Optional: I2C address of the board (default 0x27)
+    :param address: Optional: I2C address of the board (default: look for it)
     :param bus: Optional: number of the I2C bus (default 1)
 
     """
@@ -256,6 +283,13 @@ def setup(address=None, bus=None):
             new_bus = smbus.SMBus(BUS)
         except IOError as e:
             raise IOError(e.errno, "Cannot open I2C bus {}, check that I2C is enabled ({})".format(BUS, e.strerror))
+
+        if ADDR is None:
+            try:
+                ADDR = _find_board(new_bus)
+            except IOError:
+                new_bus.close()
+                raise
 
         try:
             _init_chip(new_bus)

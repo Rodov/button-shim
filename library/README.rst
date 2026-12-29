@@ -10,9 +10,8 @@ This fork
 Pimoroni no longer makes the Button SHIM. This version of the library is
 for boards that you can build yourself from
 https://github.com/kainsamara/button-shim (schematic, Gerber files and
-parts list). With a PCA9554/TCA9554 chip they use the I2C address
-``0x27``. For a PCA9554A/TCA9554A chip or an original Pimoroni board call
-``buttonshim.setup(address=0x3f)`` before anything else.
+parts list). It works with the original board too: the I2C address,
+``0x27`` or ``0x3f``, is found automatically.
 
 Installing
 ----------

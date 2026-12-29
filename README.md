@@ -8,22 +8,20 @@ Pimoroni no longer makes the Button SHIM, but you can build the board yourself.
 
 **Board: [kainsamara/button-shim](https://github.com/kainsamara/button-shim)** - schematic, Gerber files and parts list.
 
-This library works with it. The I2C address depends on the chip on your board:
+This library works with it and with the original Pimoroni board. The I2C address depends on the chip, the library finds it
+by itself:
 
-| Chip | Address | Library |
-| --- | --- | --- |
-| PCA9554, TCA9554 | `0x27` | works as is |
-| PCA9554A, TCA9554A (also `PCA9554ADBR` from the parts list and the original Pimoroni board) | `0x3f` | needs the line below |
+| Chip | Address |
+| --- | --- |
+| PCA9554, TCA9554 | `0x27` |
+| PCA9554A, TCA9554A (also `PCA9554ADBR` from the parts list and the original Pimoroni board) | `0x3f` |
 
-For `0x3f` add this line to your program right after `import buttonshim`:
+If your board has another address or is on another I2C bus, add a line like this to your program right after
+`import buttonshim`:
 
 ```python
-buttonshim.setup(address=0x3f)
+buttonshim.setup(address=0x20, bus=3)
 ```
-
-`setup` also accepts the number of the I2C bus, for example `buttonshim.setup(bus=3)`.
-
-To find out which address your board has, run `i2cdetect -y 1`.
 
 ## Installing
 
@@ -45,7 +43,7 @@ python3 ~/Pimoroni/buttonshim/examples/rainbow.py
 ```
 
 Do not use `get.pimoroni.com/buttonshim`, `apt install python3-buttonshim` or `pip install buttonshim`:
-they install the original library with the address `0x3f`.
+they install the original library, which only works with the address `0x3f`.
 
 ### Install in a virtual environment:
 

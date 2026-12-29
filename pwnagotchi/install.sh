@@ -24,7 +24,8 @@ main() {
     [[ "$version" == 2.8.9 || "$version" == 1.5* ]] ||
         fail "this plugin is for Pwnagotchi 2.8.9 and 1.5, you have $version"
 
-    if (cd / && python3 -c 'import buttonshim; buttonshim.BUS' 2> /dev/null); then
+    # Versions before 0.2.0 do not find the address of the board
+    if (cd / && python3 -c 'import buttonshim; buttonshim.ADDRESSES' 2> /dev/null); then
         inform "The Button SHIM library is already installed"
     else
         inform "Installing the Button SHIM library"
@@ -36,7 +37,7 @@ main() {
             pip_args+=(--break-system-packages)
         fi
         (cd / && python3 -m pip install "${pip_args[@]}" "$library_url" < /dev/null)
-        (cd / && python3 -c 'import buttonshim; buttonshim.BUS') || fail "Python cannot import the library"
+        (cd / && python3 -c 'import buttonshim; buttonshim.ADDRESSES') || fail "Python cannot import the library"
     fi
 
     inform "Downloading the plugin"
@@ -94,10 +95,13 @@ PYTHON
     install -m 644 "$downloaded" "$plugin_dir/button_shim.py"
 
     inform "Looking for the board"
-    if (cd / && python3 -c 'import buttonshim as b; b.smbus.SMBus(b.BUS).read_byte_data(b.ADDR, 0)' 2> /dev/null); then
-        echo "Button SHIM responds"
+    local address
+    if address="$(cd / && python3 -c '
+import buttonshim
+print("0x%02x" % buttonshim._find_board(buttonshim.smbus.SMBus(buttonshim.BUS)))' 2> /dev/null)"; then
+        echo "Button SHIM responds at address $address"
     else
-        echo "WARNING: the board does not respond at address 0x27. Check I2C and the soldering." >&2
+        echo "WARNING: the board does not respond at address 0x27 or 0x3f. Check I2C and the soldering." >&2
     fi
 
     inform "Restarting Pwnagotchi"

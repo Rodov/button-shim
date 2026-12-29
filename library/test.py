@@ -59,7 +59,16 @@ class Board:
                 self.bits = []
 
 
+class Expander:
+    """PCF8574 on an LCD adapter: it has no registers, every byte goes to its pins"""
+
+    def __init__(self, address):
+        self.address = address
+        self.writes = 0
+
+
 board = Board(0x27)
+other = None
 
 
 class SMBus:
@@ -71,7 +80,10 @@ class SMBus:
     def close(self):
         pass
 
-    def _check(self, address):
+    def _check(self, address, write=True):
+        if other and address == other.address:
+            other.writes += write
+            return
         if not board.connected or address != board.address:
             raise IOError(121, "Remote I/O error")
 
@@ -86,7 +98,9 @@ class SMBus:
             board.write(reg, value)
 
     def read_byte_data(self, address, reg):
-        self._check(address)
+        self._check(address, write=False)
+        if other and address == other.address:
+            return reg
         if board.fail_reads:
             board.fail_reads -= 1
             raise IOError(121, "Remote I/O error")
@@ -116,7 +130,7 @@ class ButtonShimTest(unittest.TestCase):
         buttonshim._bus = None
         buttonshim._led_queue = buttonshim.queue.Queue()
         buttonshim._handlers[:] = [buttonshim.Handler() for x in range(buttonshim.NUM_BUTTONS)]
-        buttonshim.ADDR = 0x27
+        buttonshim.ADDR = None
         buttonshim.BUS = 1
         buttonshim.RETRY_DELAY = 0.05
         buttonshim.set_brightness(1.0)
@@ -218,7 +232,7 @@ class SetupTest(unittest.TestCase):
         global board
         board = Board(0x3f)
         buttonshim._bus = None
-        buttonshim.ADDR = 0x27
+        buttonshim.ADDR = None
         buttonshim.BUS = 1
 
     def tearDown(self):
@@ -226,17 +240,67 @@ class SetupTest(unittest.TestCase):
             buttonshim._quit()
             buttonshim.atexit.unregister(buttonshim._quit)
 
-    def test_other_address_and_bus(self):
-        buttonshim.setup(address=0x3f, bus=3)
+    def test_address_is_found(self):
+        global board
+        for address in (0x27, 0x3f):
+            board = Board(address)
+            buttonshim._bus = None
+            buttonshim.ADDR = None
+            buttonshim.set_pixel(255, 0, 0)
+            self.assertEqual(buttonshim.ADDR, address)
+            self.assertEqual(board.regs[REG_CONFIG], 0b00011111)
+            self.assertTrue(wait_for(lambda: len(board.colours) == 2))
+            buttonshim._quit()
+            buttonshim.atexit.unregister(buttonshim._quit)
+            # The program is started again, the board stays on
+            buttonshim._bus = None
+            buttonshim.ADDR = None
+            buttonshim.setup()
+            self.assertEqual(buttonshim.ADDR, address)
+            buttonshim._quit()
+            buttonshim.atexit.unregister(buttonshim._quit)
+        buttonshim._bus = None
+
+    def test_other_device_is_left_alone(self):
+        global other
+        for address, found in ((0x27, True), (0x3f, False)):
+            other = Expander(address)
+            self.addCleanup(globals().update, other=None)
+            buttonshim._bus = None
+            buttonshim.ADDR = None
+            if found:
+                buttonshim.setup()
+                self.assertEqual(buttonshim.ADDR, 0x3f)
+                buttonshim._quit()
+                buttonshim.atexit.unregister(buttonshim._quit)
+            else:
+                board.address = None
+                with self.assertRaisesRegex(IOError, "0x27 or 0x3f"):
+                    buttonshim.setup()
+            self.assertEqual(other.writes, 0)
+        buttonshim._bus = None
+
+    def test_given_address_and_bus(self):
+        board.address = 0x20
+        buttonshim.setup(address=0x20, bus=3)
         self.assertEqual(buttonshim._bus.bus, 3)
         self.assertEqual(board.regs[REG_CONFIG], 0b00011111)
         buttonshim.setup()
         self.assertRaises(RuntimeError, buttonshim.setup, 0x27)
 
-    def test_board_not_found(self):
+    def test_given_address_is_the_only_one(self):
         for attempt in range(2):
-            with self.assertRaisesRegex(IOError, "0x27"):
+            with self.assertRaisesRegex(IOError, "at address 0x27 on"):
+                buttonshim.setup(address=0x27)
+
+    def test_board_not_found(self):
+        board.connected = False
+        for attempt in range(2):
+            with self.assertRaisesRegex(IOError, "0x27 or 0x3f"):
                 buttonshim.set_pixel(0, 0, 0)
+        board.connected = True
+        buttonshim.set_pixel(0, 0, 0)
+        self.assertEqual(buttonshim.ADDR, 0x3f)
 
     def test_no_bus(self):
         with self.assertRaisesRegex(IOError, "I2C is enabled"):
