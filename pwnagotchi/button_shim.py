@@ -6,6 +6,7 @@ import threading
 import time
 
 import buttonshim
+import requests
 
 import pwnagotchi
 import pwnagotchi.plugins as plugins
@@ -14,6 +15,7 @@ from pwnagotchi.ui import view
 
 CONFIG_PATH = '/etc/pwnagotchi/config.toml'
 PHONE_TIMEOUT = 60
+PAW_ADDRESS = '192.168.44.1:8080'
 
 RED = (255, 0, 0)
 YELLOW = (255, 200, 0)
@@ -29,7 +31,7 @@ class NotReady(Exception):
 
 class ButtonShim(plugins.Plugin):
     __author__ = 'Rodov'
-    __version__ = '1.2.0'
+    __version__ = '1.3.0'
     __license__ = 'MIT'
     __description__ = 'Button SHIM: power off, reboot, AUTO/MANU, phone and GPS buttons'
 
@@ -199,8 +201,20 @@ class ButtonShim(plugins.Plugin):
 
         self._show(GREEN if enable else RED, "Phone is %s" % ("connected" if enable else "off"))
 
+    def _check_paw(self, options):
+        # paw-gps only asks for the coordinates when it gets a handshake,
+        # without this check nobody would notice that the phone does not answer
+        if not options.get('ip'):
+            options['ip'] = PAW_ADDRESS
+        try:
+            requests.get('http://%s/gps.xhtml' % options['ip'], timeout=5).raise_for_status()
+        except requests.RequestException as e:
+            logging.warning("[button_shim] PAW: %s", e)
+            raise NotReady("PAW does not answer, check the phone")
+
     def _toggle_gps(self):
-        name = self.options.get('gps_plugin', 'gps')
+        # paw-gps takes the coordinates from the phone, gps from a receiver
+        name = self.options.get('gps_plugin') or ('paw-gps' if 'paw-gps' in plugins.database else 'gps')
         enable = name not in plugins.loaded
         logging.info("[button_shim] %s: %s", name, enable)
 
@@ -214,6 +228,8 @@ class ButtonShim(plugins.Plugin):
         buttonshim.set_pixel(*BLUE)
         if enable:
             self._enable_plugin(name)
+            if name == 'paw-gps':
+                self._check_paw(plugins.loaded[name].options)
         else:
             self._disable_plugin(name)
         self._show(GREEN if enable else RED, "GPS is %s" % ("on" if enable else "off"))

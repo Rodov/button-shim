@@ -72,7 +72,7 @@ Run the tests with `python3 test.py` in the `library` directory, no board is nee
 | B, hold for 2 seconds | Reboot | yellow |
 | C | Switch between the AUTO mode (with AI) and the MANU mode, restarts the service | green = AUTO, red = MANU |
 | D | Phone (`bt-tether`) on / off | blue = please wait, up to a minute, green = connected, red = off |
-| E | Geotags (`gps`) on / off | green = on, red = off |
+| E | Geotags (`paw-gps` or `gps`) on / off | green = on, red = off |
 
 A purple LED means that the action is not possible, the reason is on the screen and in the log.
 
@@ -85,9 +85,12 @@ curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/pwnagotchi
 If D ends with purple, the phone did not connect: turn on Bluetooth tethering on it. `bt-tether` stays on and keeps
 trying once a minute, press D twice to try again at once.
 
-The phone has to be set up in `/etc/pwnagotchi/config.toml` (`main.plugins.bt-tether.devices...`) and the GPS receiver
-has to be connected (`main.plugins.gps.device`). If your coordinates come from the phone through PAW, add
-`main.plugins.button_shim.gps_plugin = "paw-gps"`.
+The phone has to be set up in `/etc/pwnagotchi/config.toml` (`main.plugins.bt-tether.devices...`).
+
+Button E uses the `paw-gps` plugin if it is installed: the coordinates come from the PAW server on the phone, by default
+from `http://192.168.44.1:8080/gps.xhtml`, set another address in `main.plugins.paw-gps.ip`. Purple means that PAW does
+not answer, `paw-gps` stays on. Without `paw-gps` the button uses the `gps` plugin and a receiver
+(`main.plugins.gps.device`). To choose the plugin yourself, add `main.plugins.button_shim.gps_plugin = "gps"`.
 
 Firmware 2.8.9 installs new versions of itself by default, and they may have no AI. To stay on 2.8.9, add
 `main.plugins.auto-update.install = false`.
