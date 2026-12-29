@@ -4,11 +4,18 @@ Five tactile push buttons and one super-bright RGB LED indicator, ideal for addi
 
 ## This fork
 
-Pimoroni no longer makes the Button SHIM. This version of the library is for remade boards
-(such as [this design](https://github.com/kainsamara/button-shim)) with a PCA9554/TCA9554 chip,
-which use the I2C address `0x27`. The original library only works with `0x3f`.
+Pimoroni no longer makes the Button SHIM, but you can build the board yourself.
 
-With an original Pimoroni board (or a PCA9554A/TCA9554A chip), add this line to your program right after `import buttonshim`:
+**Board: [kainsamara/button-shim](https://github.com/kainsamara/button-shim)** - schematic, Gerber files and parts list.
+
+This library works with it. The I2C address depends on the chip on your board:
+
+| Chip | Address | Library |
+| --- | --- | --- |
+| PCA9554, TCA9554 | `0x27` | works as is |
+| PCA9554A, TCA9554A (also `PCA9554ADBR` from the parts list and the original Pimoroni board) | `0x3f` | needs the line below |
+
+For `0x3f` add this line to your program right after `import buttonshim`:
 
 ```python
 buttonshim.setup(address=0x3f)
