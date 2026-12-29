@@ -61,9 +61,10 @@ On Raspberry Pi OS Bookworm and newer add `--break-system-packages` to the end o
 Clone this repository and run `./install.sh` in it to install your local copy.
 Run the tests with `python3 test.py` in the `library` directory, no board is needed.
 
-## Pwnagotchi 1.5
+## Pwnagotchi 2.8.9 and 1.5
 
-[pwnagotchi/button_shim.py](pwnagotchi/button_shim.py) is a plugin for [Pwnagotchi](https://github.com/evilsocket/pwnagotchi) 1.5:
+[pwnagotchi/button_shim.py](pwnagotchi/button_shim.py) is a plugin for Pwnagotchi
+[2.8.9](https://github.com/jayofelony/pwnagotchi/releases/tag/v2.8.9) and [1.5](https://github.com/evilsocket/pwnagotchi):
 
 | Button | Action | LED |
 | --- | --- | --- |
@@ -84,6 +85,11 @@ curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/pwnagotchi
 The phone has to be set up in `/etc/pwnagotchi/config.toml` (`main.plugins.bt-tether.devices...`) and the GPS receiver
 has to be connected (`main.plugins.gps.device`). If your coordinates come from the phone through PAW, add
 `main.plugins.button_shim.gps_plugin = "paw-gps"`.
+
+Firmware 2.8.9 installs new versions of itself by default, and they may have no AI. To stay on 2.8.9, add
+`main.plugins.auto-update.install = false`.
+
+The log is `/etc/pwnagotchi/log/pwnagotchi.log` in 2.8.9 and `/var/log/pwnagotchi.log` in 1.5.
 
 ## Documentation & Support
 

@@ -28,7 +28,7 @@ class NotReady(Exception):
 
 class ButtonShim(plugins.Plugin):
     __author__ = 'Rodov'
-    __version__ = '1.0.0'
+    __version__ = '1.1.0'
     __license__ = 'MIT'
     __description__ = 'Button SHIM: power off, reboot, AI, phone and GPS buttons'
 
@@ -171,7 +171,9 @@ class ButtonShim(plugins.Plugin):
 
         if enable and name == 'gps':
             device = pwnagotchi.config['main']['plugins'].get(name, {}).get('device')
-            if not device or not os.path.exists(device):
+            # host:port is the address of gpsd, firmware 1.5 does not support it
+            gpsd = ':' in str(device) and not pwnagotchi.__version__.startswith('1.')
+            if not device or not (gpsd or os.path.exists(device)):
                 raise NotReady("GPS receiver not found")
 
         buttonshim.set_pixel(*BLUE)

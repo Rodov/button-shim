@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Installs the Button SHIM plugin on a Pwnagotchi with firmware 1.5.
+# Installs the Button SHIM plugin on a Pwnagotchi with firmware 2.8.9 or 1.5.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Rodov/button-shim/master/pwnagotchi/install.sh | sudo bash
 
@@ -16,18 +16,26 @@ fail() { echo "ERROR: $1" >&2; exit 1; }
 # Everything is in a function, so that bash reads the whole script
 # from the pipe before it starts to run it
 main() {
-    local version plugin_dir downloaded
+    local version plugin_dir downloaded pip_args pip_help
 
     [ "$(id -u)" -eq 0 ] || fail "run this script with sudo"
     version="$(cd / && python3 -c 'from pwnagotchi._version import __version__; print(__version__)' 2> /dev/null)" ||
         fail "Pwnagotchi not found"
-    [[ "$version" == 1.5* ]] || fail "this plugin is for Pwnagotchi 1.5, you have $version"
+    [[ "$version" == 2.8.9 || "$version" == 1.5* ]] ||
+        fail "this plugin is for Pwnagotchi 2.8.9 and 1.5, you have $version"
 
     if (cd / && python3 -c 'import buttonshim; buttonshim.BUS' 2> /dev/null); then
         inform "The Button SHIM library is already installed"
     else
         inform "Installing the Button SHIM library"
-        (cd / && python3 -m pip install --upgrade "$library_url" < /dev/null)
+        pip_args=(--upgrade)
+        pip_help="$(cd / && python3 -m pip install --help)"
+        # Firmware 2.8.9 is based on Bookworm, where pip refuses to install without this option.
+        # Pwnagotchi itself is installed the same way there.
+        if [[ "$pip_help" == *--break-system-packages* ]]; then
+            pip_args+=(--break-system-packages)
+        fi
+        (cd / && python3 -m pip install "${pip_args[@]}" "$library_url" < /dev/null)
         (cd / && python3 -c 'import buttonshim; buttonshim.BUS') || fail "Python cannot import the library"
     fi
 
@@ -43,6 +51,7 @@ main() {
 import os
 import sys
 
+import pwnagotchi
 import toml
 from pwnagotchi.utils import DottedTomlEncoder
 
@@ -52,9 +61,12 @@ config = toml.loads(text)
 main = config.setdefault("main", {})
 added = ""
 
-if not main.get("custom_plugins"):
-    main["custom_plugins"] = "/usr/local/share/pwnagotchi/installed-plugins/"
-    added += 'main.custom_plugins = "%s"\n' % main["custom_plugins"]
+# Firmware 2.8.9 has a folder for plugins in its default settings, 1.5 has none
+defaults = toml.load(os.path.join(os.path.dirname(pwnagotchi.__file__), "defaults.toml"))
+plugin_dir = main.get("custom_plugins", defaults["main"].get("custom_plugins"))
+if not plugin_dir:
+    plugin_dir = main["custom_plugins"] = "/usr/local/share/pwnagotchi/installed-plugins/"
+    added += 'main.custom_plugins = "%s"\n' % plugin_dir
 
 plugin = main.setdefault("plugins", {}).setdefault("button_shim", {})
 if not plugin.get("enabled"):
@@ -74,7 +86,7 @@ if added:
     with open(path, "w") as f:
         f.write(new_text)
 
-print(main["custom_plugins"])
+print(plugin_dir)
 PYTHON
 )"
 
